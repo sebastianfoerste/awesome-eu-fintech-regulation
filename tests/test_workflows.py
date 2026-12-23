@@ -36,8 +36,10 @@ def test_link_check_neither_accepts_202_nor_fetches_eur_lex():
     accepted = set().union(*(_codes(spec) for spec in config["accept"]))
     assert 202 not in accepted, "EUR-Lex answers bots with an empty 202 page; accepting 202 passes unchecked links"
     assert 200 in accepted and 404 not in accepted
-    eur_lex = "https://eur-lex.europa.eu/eli/reg_del/2025/1264/oj"
-    assert any(re.search(pattern, eur_lex) for pattern in config["exclude"]), "EUR-Lex is checked by verify_celex.py"
+    # The second address redirects to the first; the changes section of docs/level2.md can quote it.
+    for eur_lex in ("https://eur-lex.europa.eu/eli/reg_del/2025/1264/oj",
+                    "http://data.europa.eu/eli/reg_del/2025/1264/oj"):
+        assert any(re.search(pattern, eur_lex) for pattern in config["exclude"]), "EUR-Lex is checked by verify_celex.py"
 
 
 def test_level2_watch_rewrites_only_its_own_issue():
@@ -50,6 +52,18 @@ def test_level2_watch_rewrites_only_its_own_issue():
     assert '--title "$TITLE"' in workflow, "the watcher must create its issue under the title it searches for"
     form_title = re.search(r'^title: "([^"]*)"$', _read(".github/ISSUE_TEMPLATE/level2-status-update.yml"), re.M)[1]
     assert not title[1].startswith(form_title), "issues filed through the form would match the watcher's title"
+
+
+def test_level2_watch_writes_its_receipt_and_can_still_only_write_issues():
+    workflow = _read(".github/workflows/level2-watch.yml")
+    command = re.search(r"^\s+run: >-\n\s+(python scripts/level2\.py diff\n(?:\s+--.+\n)+)", workflow, re.M)
+    assert command and '--summary "$GITHUB_STEP_SUMMARY"' in command[1], "the diff step must pass the summary path"
+    assert re.findall(r"^\s*([\w-]+): write\b", workflow, re.M) == ["issues"], "the receipt needs no write permission"
+
+
+def test_curation_page_shows_the_level2_watch_badge():
+    url = "https://github.com/sebastianfoerste/awesome-eu-fintech-regulation/actions/workflows/level2-watch.yml"
+    assert f"[![Level 2 watch]({url}/badge.svg)]({url})" in _read("docs/curation.md")
 
 
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
