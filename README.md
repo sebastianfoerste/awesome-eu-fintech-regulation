@@ -80,6 +80,7 @@ Disclosure: these four are maintained by the author of this list.
 ## Related lists
 
 - [awesome-eu-ai-act](https://github.com/GenAI-Gurus/awesome-eu-ai-act) - Tools, official sources, and templates for EU AI Act compliance.
+- [awesome-europe](https://github.com/GeiserX/awesome-europe) - Open-source software built for European institutions, regulations and standards, with sections on finance and capital markets (MiFID II, MiCAR, DORA, EMIR) and on payments and banking (PSD2, SEPA).
 - [awesome-legal-nlp](https://github.com/maastrichtlawtech/awesome-legal-nlp) - LegalNLP datasets, models, and benchmarks.
 - [awesome-legaltech](https://github.com/Vaquill-AI/awesome-legaltech) - Open-source platforms, models, and tools for the legal ecosystem.
 
