@@ -5,6 +5,8 @@ name: Level 2 watch
 # answer with data/level2.csv. If anything differs, open one issue labelled
 # level2-update, or rewrite the body of the one already open. It never edits the
 # list: a person reviews the change and runs `python scripts/level2.py update`.
+# Every run that gets an answer from CELLAR adds a receipt to its job summary: the date,
+# the SHA-256 of the CSV compared, the acts returned per regime and the result.
 # The "Level 2 status update" issue form uses the same label for reports people
 # file by hand, so the workflow finds its own issue by title and leaves those alone.
 on:
@@ -29,7 +31,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compare CELLAR with data/level2.csv
-        run: python scripts/level2.py diff --report "$RUNNER_TEMP/level2-report.md"
+        run: >-
+          python scripts/level2.py diff
+          --report "$RUNNER_TEMP/level2-report.md"
+          --summary "$GITHUB_STEP_SUMMARY"
       - name: Open or update the level2-update issue
         env:
           GH_TOKEN: ${{ github.token }}

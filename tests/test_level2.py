@@ -1,12 +1,16 @@
-"""Offline checks on the Level 2 tracker: data/level2.csv, docs/level2.md and the README status line.
+"""Offline checks on the Level 2 tracker: data/level2.csv, data/level2-changes.csv, docs/level2.md
+and the README status line.
 
 The weekly workflow asks CELLAR for changes; that needs the network. These checks run
-anywhere: the committed CSV is well formed, the generated pages still match it, the
-hand-written Level 2 entries agree with it, and the parsing and diffing logic behaves
-on a fixed CELLAR answer.
+anywhere: the committed CSV and change log are well formed, the generated pages still match
+them, the hand-written Level 2 entries agree with the CSV, and the parsing, diffing and logging
+logic and the weekly receipt behave on a fixed CELLAR answer.
 """
 
+import datetime
+import hashlib
 import re
+import types
 
 import pytest
 
@@ -188,3 +192,297 @@ def test_compare_reports_new_changed_and_removed_acts():
 
 def test_csv_round_trip_is_stable():
     assert level2.to_csv(ROWS, EXTRA) == level2.CSV_PATH.read_text(encoding="utf-8")
+
+
+def test_compare_writes_empty_for_what_cellar_does_not_say_about_a_new_act():
+    new = level2.parse([binding("32026R0001", in_force="", adopted="")])
+    [change] = level2.compare([], new)
+    assert change.detail == "adopted (empty), in force from (empty), in force: (empty)"
+
+
+# The change log, data/level2-changes.csv.
+
+
+def test_committed_log_agrees_with_the_tracker():
+    """read_log() has already checked the form, the dates and their order."""
+    checked = level2.checked_date(level2.DOCS_PATH.read_text(encoding="utf-8"))
+    current = {(row["regime"], row["celex"]) for row in ROWS}
+    last = {}
+    for entry in level2.read_log():
+        assert entry["checked"] <= checked, f"logged after the tracker's own check date: {entry}"
+        last[entry["regime"], entry["celex"]] = entry["kind"]
+    wrong = [key for key, kind in last.items() if (key in current) == (kind == "removed")]
+    assert not wrong, f"acts whose last entry contradicts data/level2.csv: {wrong}"
+
+
+def entry(checked, celex="32025R1264", kind="changed", detail="adopted: 2025-06-26 -> 2025-06-27", regime="MiCAR"):
+    act = f"Delegated Regulation (EU) {celex[1:5]}/{int(celex[6:])}"
+    return {"checked": checked, "kind": kind, "regime": regime, "celex": celex, "act": act, "detail": detail}
+
+
+def write_log(path, entries):
+    path.write_text(level2.log_csv(entries), encoding="utf-8")
+    return path
+
+
+def test_log_round_trips(tmp_path):
+    entries = [entry("2026-11-01"), entry("2026-11-08", "32024R1503", "removed", 'a "quoted", detail')]
+    assert level2.read_log(write_log(tmp_path / "log.csv", entries)) == entries
+    assert level2.read_log(write_log(tmp_path / "header-only.csv", [])) == []
+
+
+GOOD = "checked,kind,regime,celex,act,detail\n2026-11-08,new,MiCAR,32025R1264,Delegated Regulation (EU) 2025/1264,x\n"
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("", "header"),
+    (GOOD.replace("kind,", ""), "header"),
+    (GOOD.replace(",x", ""), "line 2: .*columns"),
+    (GOOD.replace(",x", ",x,y"), "line 2: .*columns"),
+    (GOOD + "<<<<<<< HEAD\n", "line 3: .*columns"),
+    (GOOD.replace("2026-11-08", "8 November 2026"), "line 2: .*date"),
+    (GOOD.replace("2026-11-08", "2026-11-31"), "line 2: .*date"),
+    (GOOD.replace("2026-11-08", "20261108"), "line 2: .*date"),
+    (GOOD.replace("new", "added"), "line 2: .*kind"),
+    (GOOD.replace("32025R1264", "2025/1264"), "line 2: .*CELEX"),
+    (GOOD.replace(",x", ","), "line 2: .*empty"),
+    (GOOD.replace(",x", ',"x\n\n## Not a section"'), "line 2: .*line break"),
+    (GOOD + "2026-11-01,new,MiCAR,32024R1503,Delegated Regulation (EU) 2024/1503,x\n", "line 3: .*order"),
+    (GOOD + GOOD.splitlines()[1] + "\n", "line 3: .*repeats"),
+    (GOOD.rstrip("\n"), "form"),
+])
+def test_read_log_refuses_a_malformed_log(tmp_path, text, problem):
+    path = tmp_path / "level2-changes.csv"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit, match=problem):
+        level2.read_log(path)
+
+
+def test_read_log_refuses_a_missing_or_unreadable_log(tmp_path):
+    with pytest.raises(SystemExit, match="missing"):
+        level2.read_log(tmp_path / "level2-changes.csv")
+    (tmp_path / "level2-changes.csv").write_bytes(b"\xff\xfe")
+    with pytest.raises(SystemExit, match="UTF-8"):
+        level2.read_log(tmp_path / "level2-changes.csv")
+
+
+def test_page_lists_the_logged_changes_in_the_words_of_the_issue_body():
+    old = level2.parse([binding("32025R1264", "2025-10-23", ENTRY_INTO_FORCE),
+                        binding("32024R1503", "2024-06-19", ENTRY_INTO_FORCE)])
+    new = level2.parse([binding("32025R1264", "2025-10-23", ENTRY_INTO_FORCE, in_force="0"),
+                        binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE)])
+    changes = level2.compare(old, new)
+    docs = level2.render_docs(new, "2026-11-08", level2.unrecorded(changes, [], "2026-11-08"))
+    section = docs[docs.index("## Changes recorded since 8 November 2026"):]
+    assert "\n## " not in section, "the changes section is the last one on the page"
+    bullets = [line for line in section.splitlines() if line.startswith("- ")]
+    issue = [line for line in level2.report(changes, "2026-11-08").splitlines() if line.startswith("- ")]
+    # The page knows a removed act only by its CELEX number, so that one link differs.
+    assert bullets[:2] == issue[:2]
+    assert bullets[2] == ("- MiCAR: [Delegated Regulation (EU) 2024/1503](https://eur-lex.europa.eu/legal-content/EN/"
+                          "TXT/?uri=CELEX:32024R1503) (`32024R1503`): no longer returned by CELLAR")
+    assert "New acts (1):" in section and "In-force flag changed (1):" in section
+
+
+def test_page_has_no_changes_section_while_the_log_is_empty():
+    assert "Changes recorded" not in level2.render_docs(ROWS, "2026-11-01", [])
+
+
+def test_page_lists_every_change_since_the_date_in_the_heading():
+    """Whole checks, newest first, until RECENT entries are shown; older ones stay in the CSV."""
+    log = [entry(f"2026-{month:02d}-01", f"32025R{number:04d}")
+           for month in (8, 9, 10) for number in range(1, level2.RECENT // 2 + 2)]
+    docs = level2.render_docs(ROWS, "2026-11-01", log)
+    assert "## Changes recorded since 1 September 2026" in docs
+    dates = re.findall(r"^### Check of (.+)$", docs, re.M)
+    assert dates == ["1 October 2026", "1 September 2026"]
+    assert docs.count("adopted: 2025-06-26 -> 2025-06-27") == 2 * (level2.RECENT // 2 + 1)
+
+
+@pytest.fixture
+def tracker(tmp_path, monkeypatch):
+    """A small tracker in tmp_path, a settable CELLAR answer and a settable date."""
+    paths = {"CSV_PATH": "level2.csv", "LOG_PATH": "level2-changes.csv", "DOCS_PATH": "level2.md",
+             "README_PATH": "README.md"}
+    for name, filename in paths.items():
+        monkeypatch.setattr(level2, name, tmp_path / filename)
+    state = types.SimpleNamespace(answer=[], csv=level2.CSV_PATH, log=level2.LOG_PATH, docs=level2.DOCS_PATH,
+                                  readme=level2.README_PATH, folder=tmp_path)
+
+    def on(day):
+        clock = type("Clock", (datetime.date,), {"today": classmethod(lambda cls: cls.fromisoformat(day))})
+        monkeypatch.setattr(level2, "datetime", types.SimpleNamespace(date=clock))
+
+    state.on = on
+    monkeypatch.setattr(level2, "fetch", lambda: level2.parse(state.answer))
+    monkeypatch.setattr(level2, "REGIMES", level2.REGIMES[:1])
+    state.answer = [binding("32025R1264", "2025-10-23", ENTRY_INTO_FORCE)]
+    state.csv.write_text(level2.to_csv(level2.parse(state.answer)), encoding="utf-8")
+    write_log(state.log, [entry("2026-11-01", "32025R1264")])
+    state.readme.write_text(f"{level2.STATUS_START}\n{level2.STATUS_END}\n\n## Level 2 measures\n", encoding="utf-8")
+    on("2026-11-08")
+    assert level2.main(["render"]) == 0
+    return state
+
+
+def test_update_appends_to_the_log_and_leaves_earlier_rows_alone(tracker):
+    before = tracker.log.read_bytes()
+    tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
+    assert level2.main(["update"]) == 0
+    first = tracker.log.read_bytes()
+    assert first.startswith(before) and len(first) > len(before)
+
+    tracker.on("2026-11-15")
+    tracker.answer[0]["in_force"] = "0"
+    assert level2.main(["update"]) == 0
+    assert tracker.log.read_bytes().startswith(first)
+    assert [(row["checked"], row["kind"], row["celex"]) for row in level2.read_log(tracker.log)] == [
+        ("2026-11-01", "changed", "32025R1264"), ("2026-11-08", "new", "32026R0001"),
+        ("2026-11-15", "in_force", "32025R1264")]
+    assert "in force: true -> false" in tracker.docs.read_text(encoding="utf-8")
+    assert level2.main(["check"]) == 0
+
+
+def test_update_without_changes_leaves_the_log_alone(tracker):
+    before = tracker.log.read_bytes()
+    assert level2.main(["update"]) == 0
+    assert tracker.log.read_bytes() == before
+
+
+@pytest.mark.parametrize("day", ["2026-11-08", "2026-11-09"])
+def test_repeating_an_update_does_not_log_a_change_twice(tracker, day):
+    """As after an interrupted run, or when the CSV is restored but the log is not."""
+    old = tracker.csv.read_bytes()
+    tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
+    assert level2.main(["update"]) == 0
+    logged = tracker.log.read_bytes()
+    tracker.csv.write_bytes(old)
+    tracker.on(day)
+    assert level2.main(["update"]) == 0
+    assert tracker.log.read_bytes() == logged
+
+
+def test_a_change_that_comes_back_is_logged_again(tracker):
+    """In force, not in force, in force, not in force: the last entry says the same as the first and still counts."""
+    for day, flag in (("2026-11-08", "0"), ("2026-11-15", "1"), ("2026-11-22", "0")):
+        tracker.on(day)
+        tracker.answer[0]["in_force"] = flag
+        assert level2.main(["update"]) == 0
+    details = [row["detail"] for row in level2.read_log(tracker.log)[1:]]
+    assert details == ["in force: true -> false", "in force: false -> true", "in force: true -> false"]
+
+
+def test_first_update_without_a_csv_logs_nothing(tracker):
+    """With nothing to compare against, the acts CELLAR returns are the starting point, not changes."""
+    tracker.csv.unlink()
+    write_log(tracker.log, [])
+    assert level2.main(["update"]) == 0
+    assert level2.read_log(tracker.log) == [] and len(level2.read_csv(tracker.csv)[0]) == 1
+
+
+def test_update_changes_nothing_when_the_log_cannot_take_another_row(tracker):
+    tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
+    files = [tracker.csv, tracker.docs, tracker.readme]
+    before = [path.read_bytes() for path in files]
+
+    tracker.on("2026-10-31")  # a wrong clock would put the new row before the last one
+    with pytest.raises(SystemExit, match="2026-11-01"):
+        level2.main(["update"])
+    tracker.on("2026-11-08")
+    tracker.log.write_text("not a log\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="header"):
+        level2.main(["update"])
+    assert [path.read_bytes() for path in files] == before
+    assert tracker.log.read_text(encoding="utf-8") == "not a log\n"
+
+
+def test_update_changes_nothing_when_the_log_would_refuse_the_new_row(tracker):
+    """Otherwise `update` would write a log that every later command, itself included, stops at."""
+    act = binding("32026D0001", title="Commission Implementing Decision (EU) 2026/1 of 1 February 2026 on a register")
+    tracker.answer.append({**act, "celex": "32026D0001(01)"})
+    files = [tracker.csv, tracker.log, tracker.docs, tracker.readme]
+    before = [path.read_bytes() for path in files]
+    with pytest.raises(SystemExit, match=r"Implementing Decision \(EU\) 2026/1.*CELEX"):
+        level2.main(["update"])
+    assert [path.read_bytes() for path in files] == before
+    assert level2.main(["check"]) == 0
+
+
+def test_check_fails_when_the_changes_section_is_stale(tracker, capsys):
+    assert level2.main(["check"]) == 0
+    write_log(tracker.log, [*level2.read_log(tracker.log), entry("2026-11-08", "32024R1503", "removed", "gone")])
+    assert level2.main(["check"]) == 1
+    assert "level2.md" in capsys.readouterr().err
+    assert level2.main(["render"]) == 0 and level2.main(["check"]) == 0
+
+
+# The weekly watch: `diff`, its issue body and its receipt.
+
+
+def test_receipt_of_a_run_that_finds_no_difference(tracker):
+    report, summary = tracker.folder / "report.md", tracker.folder / "summary.md"
+    assert level2.main(["diff", "--report", str(report), "--summary", str(summary)]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert not report.exists()
+    assert "Level 2 watch, 8 November 2026" in text
+    assert f"`{hashlib.sha256(tracker.csv.read_bytes()).hexdigest()}`" in text
+    assert "| MiCAR, Regulation (EU) 2023/1114 | 1 |" in text
+    assert "**Result:** CELLAR matches `data/level2.csv`." in text
+    assert "metadata only" in text and "not a legal check" in text
+
+
+def test_receipt_counts_the_acts_of_each_regime():
+    fetched = level2.parse([binding("32025R1264"), binding("32024R1503"),
+                            binding("32024R1774", basic_celex="32022R2554")])
+    text = level2.receipt(fetched, "CELLAR matches `data/level2.csv`.", "2026-11-08")
+    counts = re.findall(r"^\| (.+), (?:Regulation|Directive) .+ \| (\d+) \|$", text, re.M)
+    assert counts == [("MiCAR", "2"), ("DORA", "1"), ("MiFID II", "0"), ("PSD2", "0"), ("AI Act", "0")]
+
+
+@pytest.mark.parametrize("added, result", [(1, "1 difference"), (2, "2 differences")])
+def test_receipt_counts_the_differences(tracker, added, result):
+    summary = tracker.folder / "summary.md"
+    summary.write_text("written earlier in the same step\n", encoding="utf-8")
+    tracker.answer += [binding(f"32026R000{number}", "2026-02-01", ENTRY_INTO_FORCE) for number in range(1, added + 1)]
+    assert level2.main(["diff", "--summary", str(summary)]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("written earlier in the same step\n### Level 2 watch")
+    assert f"**Result:** {result} between CELLAR and `data/level2.csv`" in text
+    assert f"| MiCAR, Regulation (EU) 2023/1114 | {1 + added} |" in text
+
+
+def test_receipt_gives_no_result_when_the_answer_is_not_trusted(tracker):
+    report, summary = tracker.folder / "report.md", tracker.folder / "summary.md"
+    tracker.answer = []
+    with pytest.raises(SystemExit, match="no acts for MiCAR"):
+        level2.main(["diff", "--report", str(report), "--summary", str(summary)])
+    text = summary.read_text(encoding="utf-8")
+    assert "| MiCAR, Regulation (EU) 2023/1114 | 0 |" in text
+    assert "**Result:** none. CELLAR returned no acts for MiCAR; not trusting that answer." in text
+    assert not report.exists()
+
+
+def test_diff_ignores_an_empty_summary_path(tracker, monkeypatch):
+    """`--summary "$GITHUB_STEP_SUMMARY"` outside GitHub Actions."""
+    monkeypatch.chdir(tracker.folder)
+    before = sorted(tracker.folder.iterdir())
+    assert level2.main(["diff", "--summary", ""]) == 0
+    assert sorted(tracker.folder.iterdir()) == before
+
+
+def test_a_malformed_log_does_not_stop_the_weekly_watch(tracker, capsys):
+    report, summary = tracker.folder / "report.md", tracker.folder / "summary.md"
+    tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
+    tracker.log.write_text("<<<<<<< HEAD\n", encoding="utf-8")
+    assert level2.main(["diff", "--report", str(report), "--summary", str(summary)]) == 0
+    assert "### New acts (1)" in report.read_text(encoding="utf-8")
+    assert "level2-changes.csv" in capsys.readouterr().err
+    assert "**Change log:** level2-changes.csv" in summary.read_text(encoding="utf-8")
+
+
+def test_diff_changes_no_tracked_file(tracker):
+    files = [tracker.csv, tracker.log, tracker.docs, tracker.readme]
+    before = [path.read_bytes() for path in files]
+    tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
+    assert level2.main(["diff", "--summary", str(tracker.folder / "summary.md")]) == 0
+    assert [path.read_bytes() for path in files] == before

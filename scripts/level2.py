@@ -3,13 +3,16 @@
 CELLAR, the EU Publications Office's metadata service, records which act each EU act
 is based on, its dates and whether it is in force. This script asks CELLAR for the
 delegated and implementing acts based on the five Level 1 acts this list covers, keeps
-them in data/level2.csv, and renders docs/level2.md and the status line at the top of
-README.md from that file. It reads metadata only and interprets nothing.
+them in data/level2.csv, records what each update changed in data/level2-changes.csv, and
+renders docs/level2.md and the status line at the top of README.md from the two files. It
+reads metadata only and interprets nothing.
 
-    python scripts/level2.py update   query CELLAR, rewrite the CSV, re-render both pages
-    python scripts/level2.py render   re-render both pages from the CSV after editing it
-    python scripts/level2.py check    exit 1 if a page no longer matches the CSV (offline)
+    python scripts/level2.py update   query CELLAR, rewrite the CSV, log the changes, re-render both pages
+    python scripts/level2.py render   re-render both pages after editing data/level2.csv
+    python scripts/level2.py check    exit 1 if a page no longer matches the CSV files (offline)
     python scripts/level2.py diff     list what CELLAR now says differently from the CSV
+
+The change log only grows: `update` adds rows at its end and never rewrites one.
 
 Columns added to the CSV by hand survive `update`. Two of them are shown in the tracker once
 filled in: `article` (the Level 1 provision an act is adopted under) and `what_it_fixes`
@@ -19,7 +22,9 @@ filled in: `article` (the Level 1 provision an act is adopted under) and `what_i
 import argparse
 import csv
 import datetime
+import hashlib
 import io
+import itertools
 import re
 import sys
 from collections import namedtuple
@@ -29,6 +34,7 @@ import cellar
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "data" / "level2.csv"
+LOG_PATH = ROOT / "data" / "level2-changes.csv"
 DOCS_PATH = ROOT / "docs" / "level2.md"
 README_PATH = ROOT / "README.md"
 
@@ -80,6 +86,10 @@ SUBJECT_PREAMBLES = (
 )
 
 Change = namedtuple("Change", "kind regime celex act url detail")
+KINDS = {"new": "New acts", "in_force": "In-force flag changed", "changed": "Other changes",
+         "removed": "No longer returned by CELLAR"}
+LOG_COLUMNS = ["checked", "kind", "regime", "celex", "act", "detail"]
+RECENT = 20  # the tracker page shows whole checks, newest first, until it lists this many changes
 
 
 def query(regimes=REGIMES):
@@ -206,7 +216,8 @@ def compare(old, new):
     changes = []
     for key in after.keys() - before.keys():
         row = after[key]
-        detail = f"adopted {row['adopted']}, in force from {row['entry_into_force']}, in force: {row['in_force']}"
+        adopted, start, flag = (row[column] or "(empty)" for column in ("adopted", "entry_into_force", "in_force"))
+        detail = f"adopted {adopted}, in force from {start}, in force: {flag}"
         changes.append(Change("new", *key, row["act"], eurlex(row), detail))
     for key in before.keys() - after.keys():
         row = before[key]
@@ -221,26 +232,141 @@ def compare(old, new):
             detail = "; ".join(f"{field}: {old_row.get(field) or '(empty)'} -> {new_row.get(field) or '(empty)'}"
                                for field in others)
             changes.append(Change("changed", *key, new_row["act"], eurlex(new_row), detail))
-    kinds = ["new", "in_force", "changed", "removed"]
+    kinds = list(KINDS)
     order = {regime.name: index for index, regime in enumerate(REGIMES)}
     return sorted(changes, key=lambda change: (kinds.index(change.kind), order.get(change.regime, 99), change.celex))
+
+
+def by_kind(changes):
+    """('New acts (2)', one bullet per act) for each kind of change there is; the issue and the page share it."""
+    for kind, heading in KINDS.items():
+        if items := [change for change in changes if change.kind == kind]:
+            yield (f"{heading} ({len(items)})",
+                   [f"- {c.regime}: [{c.act}]({c.url}) (`{c.celex}`): {c.detail}" for c in items])
 
 
 def report(changes, today):
     """The body of the level2-update issue."""
     lines = [f"CELLAR, the EU Publications Office's metadata service, no longer matches "
              f"`data/level2.csv` (weekly check, {today}).", ""]
-    for kind, heading in (("new", "New acts"), ("in_force", "In-force flag changed"),
-                          ("changed", "Other changes"), ("removed", "No longer returned by CELLAR")):
-        items = [change for change in changes if change.kind == kind]
-        if items:
-            lines += [f"### {heading} ({len(items)})", ""]
-            lines += [f"- {c.regime}: [{c.act}]({c.url}) (`{c.celex}`): {c.detail}" for c in items]
-            lines.append("")
-    lines.append("To update: run `python scripts/level2.py update`, review the diff of `data/level2.csv`, "
-                 "and open a pull request that closes this issue. Until then, the weekly check rewrites "
-                 "this issue's body.")
+    for heading, bullets in by_kind(changes):
+        lines += [f"### {heading}", "", *bullets, ""]
+    lines.append("To update: run `python scripts/level2.py update`, review the diff of `data/level2.csv` and the "
+                 "rows added to `data/level2-changes.csv`, and open a pull request that closes this issue. Until "
+                 "then, the weekly check rewrites this issue's body.")
     return "\n".join(lines) + "\n"
+
+
+def receipt(fetched, result, today, log_problem=""):
+    """What the weekly watch adds to its job summary, whether or not it found a difference."""
+    lines = [
+        f"### Level 2 watch, {cellar.long_date(today)}",
+        "",
+        "| Level 1 act | Acts CELLAR returned |",
+        "|---|--:|",
+        *(f"| {regime.name}, {regime.citation} | {sum(row['regime'] == regime.name for row in fetched)} |"
+          for regime in REGIMES),
+        "",
+        f"**Result:** {result}",
+        "",
+        f"SHA-256 of the `data/level2.csv` compared: `{hashlib.sha256(CSV_PATH.read_bytes()).hexdigest()}`",
+        "",
+    ]
+    if log_problem:
+        lines += [f"**Change log:** {log_problem}", ""]
+    lines.append("This run compared metadata only. It is not a legal check: it says nothing about what an act means, "
+                 "and drafts and ESA reports are not in CELLAR.")
+    return "\n".join(lines) + "\n"
+
+
+def add_to_summary(path, text):
+    with open(path, "a", encoding="utf-8") as handle:  # GitHub's convention: a step adds to its summary file
+        handle.write(text)
+
+
+def log_csv(entries):
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=LOG_COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(entries)
+    return out.getvalue()
+
+
+def read_log(path=LOG_PATH):
+    """The change log's rows, oldest first. Refuses a log `update` could not have written."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise SystemExit(f"{path.name} is missing; restore it from git.") from None
+    except UnicodeDecodeError:
+        raise SystemExit(f"{path.name} is not UTF-8 text.") from None
+    try:
+        rows = list(csv.reader(io.StringIO(text)))
+    except csv.Error as error:
+        raise SystemExit(f"{path.name} is not readable as CSV: {error}") from None
+    if not rows or rows[0] != LOG_COLUMNS:
+        raise SystemExit(f"{path.name}: the header should be {','.join(LOG_COLUMNS)}")
+    entries = []
+    for number, row in enumerate(rows[1:], start=2):
+        entry = dict(zip(LOG_COLUMNS, row))
+        if problem := row_problem(entry, len(row), entries):
+            raise SystemExit(f"{path.name}, line {number}: {problem}")
+        entries.append(entry)
+    if text != log_csv(entries):
+        raise SystemExit(f"{path.name} is not in the form scripts/level2.py writes (quoting, blank lines, "
+                         "or no line break at the end).")
+    return entries
+
+
+def row_problem(entry, width, earlier):
+    """What is wrong with one row of the change log, given the rows before it; None if nothing is."""
+    if width != len(LOG_COLUMNS):
+        return f"{width} columns instead of {len(LOG_COLUMNS)}"
+    if not real_date(entry["checked"]):
+        return f"{entry['checked']!r} is not a date in the form 2026-11-01"
+    if entry["kind"] not in KINDS:
+        return f"{entry['kind']!r} is not a kind of change ({', '.join(KINDS)})"
+    if not cellar.CELEX.match(entry["celex"]):
+        return f"{entry['celex']!r} is not a CELEX number in the form 32025R1264"
+    if empty := [column for column in LOG_COLUMNS if not entry[column].strip()]:
+        return f"empty {', '.join(empty)}"
+    if any(len(value.splitlines()) > 1 for value in entry.values()):
+        return "a line break inside a column"
+    if earlier and entry["checked"] < earlier[-1]["checked"]:
+        return "out of date order"
+    if entry in earlier:
+        return "repeats an earlier row"
+    return None
+
+
+def real_date(text):
+    try:
+        return datetime.date.fromisoformat(text).isoformat() == text  # fromisoformat also reads 20261101
+    except ValueError:
+        return False
+
+
+def unrecorded(changes, log, today):
+    """Log rows for `changes`, without those an act's latest entries already state.
+
+    An act cannot go from the same old value to the same new value twice in a row, so such a repeat
+    means that an earlier `update` wrote the log and the CSV was not saved or was restored.
+    """
+    latest = {}
+    for entry in log:
+        entries = latest.setdefault((entry["regime"], entry["celex"]), [])
+        if entries and entries[0]["checked"] != entry["checked"]:
+            entries.clear()
+        entries.append(entry)
+    recorded = {(*key, entry["kind"], entry["detail"]) for key, entries in latest.items() for entry in entries}
+    return [{"checked": today, "kind": change.kind, "regime": change.regime, "celex": change.celex,
+             "act": change.act, "detail": change.detail}
+            for change in changes if (change.regime, change.celex, change.kind, change.detail) not in recorded]
+
+
+def append_log(entries, path=LOG_PATH):
+    with open(path, "a", newline="", encoding="utf-8") as handle:
+        csv.DictWriter(handle, fieldnames=LOG_COLUMNS, lineterminator="\n").writerows(entries)
 
 
 def eurlex(row):
@@ -297,7 +423,43 @@ def table(rows, last, value):
     return lines
 
 
-def render_docs(rows, checked):
+def recent(log):
+    """[(date, that check's log rows)], newest check first: whole checks only, until they hold RECENT rows."""
+    checks, shown = [], 0
+    for date, entries in itertools.groupby(reversed(log), key=lambda entry: entry["checked"]):
+        if shown >= RECENT:
+            break
+        checks.append((date, list(entries)[::-1]))
+        shown += len(checks[-1][1])
+    return checks
+
+
+def render_changes(log, rows):
+    """The page's last section; nothing while the log is empty."""
+    checks = recent(log)
+    if not checks:
+        return []
+    tracked = {(row["regime"], row["celex"]): row for row in rows}
+    lines = [
+        "",
+        f"## Changes recorded since {cellar.long_date(checks[-1][0])}",
+        "",
+        "What `python scripts/level2.py update` found different in CELLAR's metadata, under the date of that update; "
+        "the weekly check can have reported it earlier. An entry can also be a correction of CELLAR's record, so it "
+        "does not by itself mean that the act was amended. The full log is "
+        "[`data/level2-changes.csv`](../data/level2-changes.csv).",
+    ]
+    for date, entries in checks:
+        changes = [Change(entry["kind"], entry["regime"], entry["celex"], entry["act"],
+                          eurlex(tracked.get((entry["regime"], entry["celex"]), entry)), entry["detail"])
+                   for entry in entries]
+        lines += ["", f"### Check of {cellar.long_date(date)}"]
+        for heading, bullets in by_kind(changes):
+            lines += ["", f"{heading}:", "", *bullets]
+    return lines
+
+
+def render_docs(rows, checked, log=()):
     lines = [
         "# Level 2 tracker",
         "",
@@ -305,8 +467,9 @@ def render_docs(rows, checked):
         "covers, as recorded by [CELLAR](https://op.europa.eu/en/web/cellar), the EU Publications Office's "
         "metadata service. An act is listed under a Level 1 act when CELLAR records it as based on that act.",
         "",
-        "Generated by [`scripts/level2.py`](../scripts/level2.py) from [`data/level2.csv`](../data/level2.csv); "
-        "edit the CSV, not this page. Nothing here is legal advice: the Official Journal texts on EUR-Lex prevail.",
+        "Generated by [`scripts/level2.py`](../scripts/level2.py) from [`data/level2.csv`](../data/level2.csv) and "
+        "the change log [`data/level2-changes.csv`](../data/level2-changes.csv); edit `data/level2.csv`, not this "
+        "page. Nothing here is legal advice: the Official Journal texts on EUR-Lex prevail.",
         "",
         f"Checked against CELLAR on {cellar.long_date(checked)}.",
         "",
@@ -338,6 +501,7 @@ def render_docs(rows, checked):
             lines += ["", *table(current, "Applies from", applies)]
         if former:
             lines += ["", "No longer in force:", "", *table(former, "End of validity", ended)]
+    lines += render_changes(log, rows)
     return "\n".join(lines) + "\n"
 
 
@@ -376,64 +540,100 @@ def checked_date(docs):
     return cellar.iso_date(match["date"]) if match else None
 
 
-def pages(rows, checked, readme):
-    """docs/level2.md and README.md as they should read for these rows."""
+def pages(rows, checked, readme, log):
+    """docs/level2.md and README.md as they should read for these rows and this change log."""
     status = render_status(rows, pending_count(readme), checked)
-    return render_docs(rows, checked), replace_status(readme, status)
+    return render_docs(rows, checked, log), replace_status(readme, status)
 
 
 def fetch():
     return parse(cellar.select(query()))
 
 
+def optional_path(text):
+    """An empty argument, such as an unset "$GITHUB_STEP_SUMMARY", counts as none; Path("") is the current folder."""
+    return Path(text) if text else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Level 2 tracker built from CELLAR metadata.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("update", help="query CELLAR, rewrite data/level2.csv and re-render both pages")
-    commands.add_parser("render", help="re-render docs/level2.md and the README status line from the CSV")
-    commands.add_parser("check", help="exit 1 if docs/level2.md or the README status line is out of date")
+    commands.add_parser("update", help="query CELLAR, rewrite data/level2.csv, add what changed to "
+                                       "data/level2-changes.csv and re-render both pages")
+    commands.add_parser("render", help="re-render docs/level2.md and the README status line from the CSV files")
+    commands.add_parser("check", help="exit 1 if docs/level2.md or the README status line is out of date, or the "
+                                      "change log is malformed")
     diff = commands.add_parser("diff", help="compare CELLAR with data/level2.csv")
     diff.add_argument("--report", type=Path, help="write the issue body here if they differ, else delete it")
+    diff.add_argument("--summary", type=optional_path,
+                      help="add a receipt of the check here, whether or not they differ; an empty path writes none")
     args = parser.parse_args(argv)
     today = datetime.date.today().isoformat()
+
+    if args.command == "diff":
+        return watch(args, today)
     readme = README_PATH.read_text(encoding="utf-8")
+    log = read_log(LOG_PATH)
 
     if args.command == "update":
-        existing, extra = read_csv() if CSV_PATH.exists() else ([], [])
+        if log and log[-1]["checked"] > today:
+            raise SystemExit(f"{LOG_PATH.name} already has an entry of {log[-1]['checked']}, after today ({today}).")
+        existing, extra = read_csv(CSV_PATH) if CSV_PATH.exists() else ([], [])
         fetched = fetch()
         guard(fetched, existing)
         rows = merge(fetched, existing, extra)
-        for change in compare(existing, rows):
+        changes = compare(existing, rows)
+        # Without a CSV to compare against, the acts CELLAR returns are the starting point, not changes.
+        added = unrecorded(changes, log, today) if existing else []
+        for entry in added:  # a row read_log() refuses would stop every later command
+            if problem := row_problem(entry, len(entry), log):
+                raise SystemExit(f"Nothing updated: cannot log {entry['regime']} {entry['act']}: {problem}")
+        docs, readme = pages(rows, today, readme, log + added)
+        for change in changes:
             print(f"{change.kind}: {change.regime} {change.act}: {change.detail}")
         CSV_PATH.parent.mkdir(exist_ok=True)
+        append_log(added, LOG_PATH)  # before the CSV: a run that stops in between is repeated, not lost
         CSV_PATH.write_text(to_csv(rows, extra), encoding="utf-8")
-        docs, readme = pages(rows, today, readme)
         DOCS_PATH.write_text(docs, encoding="utf-8")
         README_PATH.write_text(readme, encoding="utf-8")
         for regime in REGIMES:
             print(f"{regime.name}: {sum(row['regime'] == regime.name for row in rows)} acts")
+        print(f"{len(added)} row(s) added to data/level2-changes.csv")
         return 0
 
-    rows, _ = read_csv()
+    rows, _ = read_csv(CSV_PATH)
     checked = (checked_date(DOCS_PATH.read_text(encoding="utf-8")) if DOCS_PATH.exists() else None) or today
+    docs, expected = pages(rows, checked, readme, log)
 
     if args.command == "render":
-        docs, readme = pages(rows, checked, readme)
         DOCS_PATH.write_text(docs, encoding="utf-8")
-        README_PATH.write_text(readme, encoding="utf-8")
+        README_PATH.write_text(expected, encoding="utf-8")
         return 0
 
-    if args.command == "check":
-        docs, expected = pages(rows, checked, readme)
-        stale = [path.name for path, text in ((DOCS_PATH, docs), (README_PATH, expected))
-                 if not path.exists() or path.read_text(encoding="utf-8") != text]
-        if stale:
-            print(f"Out of date: {', '.join(stale)}. Run: python scripts/level2.py render", file=sys.stderr)
-            return 1
-        return 0
+    stale = [path.name for path, text in ((DOCS_PATH, docs), (README_PATH, expected))
+             if not path.exists() or path.read_text(encoding="utf-8") != text]
+    if stale:
+        print(f"Out of date: {', '.join(stale)}. Run: python scripts/level2.py render", file=sys.stderr)
+        return 1
+    return 0
 
+
+def watch(args, today):
+    """The `diff` command. It compares CELLAR with the CSV, so a malformed change log only draws a warning."""
+    log_problem = ""
+    try:
+        read_log(LOG_PATH)
+    except SystemExit as problem:
+        log_problem = str(problem)
+        print(f"Warning: {log_problem}", file=sys.stderr)
+    rows, _ = read_csv(CSV_PATH)
     fetched = fetch()
-    guard(fetched, rows)
+    try:
+        guard(fetched, rows)
+    except SystemExit as refusal:
+        if args.summary:
+            add_to_summary(args.summary, receipt(fetched, f"none. {refusal}", today, log_problem))
+        raise
     changes = compare(rows, fetched)
     for change in changes:
         print(f"{change.kind}: {change.regime} {change.act}: {change.detail}")
@@ -443,6 +643,10 @@ def main(argv=None):
             args.report.write_text(report(changes, today), encoding="utf-8")
         else:
             args.report.unlink(missing_ok=True)
+    if args.summary:
+        found = f"{len(changes)} {'difference' if len(changes) == 1 else 'differences'} between CELLAR and"
+        result = f"{found if changes else 'CELLAR matches'} `data/level2.csv`."
+        add_to_summary(args.summary, receipt(fetched, result, today, log_problem))
     return 0
 
 
