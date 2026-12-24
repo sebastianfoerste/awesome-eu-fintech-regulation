@@ -1,8 +1,8 @@
-"""Offline checks on the Level 2 tracker: data/level2.csv, data/level2-changes.csv, docs/level2.md
-and the README status line.
+"""Offline checks on the Level 2 tracker: data/level2.csv, data/level2-changes.csv, docs/level2.md,
+docs/changes.atom and the README status line.
 
 The weekly workflow asks CELLAR for changes; that needs the network. These checks run
-anywhere: the committed CSV and change log are well formed, the generated pages still match
+anywhere: the committed CSV and change log are well formed, the generated pages and feed still match
 them, the hand-written Level 2 entries agree with the CSV, and the parsing, diffing and logging
 logic and the weekly receipt behave on a fixed CELLAR answer.
 """
@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import re
 import types
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -303,11 +304,11 @@ def test_page_lists_every_change_since_the_date_in_the_heading():
 def tracker(tmp_path, monkeypatch):
     """A small tracker in tmp_path, a settable CELLAR answer and a settable date."""
     paths = {"CSV_PATH": "level2.csv", "LOG_PATH": "level2-changes.csv", "DOCS_PATH": "level2.md",
-             "README_PATH": "README.md"}
+             "FEED_PATH": "changes.atom", "README_PATH": "README.md"}
     for name, filename in paths.items():
         monkeypatch.setattr(level2, name, tmp_path / filename)
     state = types.SimpleNamespace(answer=[], csv=level2.CSV_PATH, log=level2.LOG_PATH, docs=level2.DOCS_PATH,
-                                  readme=level2.README_PATH, folder=tmp_path)
+                                  feed=level2.FEED_PATH, readme=level2.README_PATH, folder=tmp_path)
 
     def on(day):
         clock = type("Clock", (datetime.date,), {"today": classmethod(lambda cls: cls.fromisoformat(day))})
@@ -382,7 +383,7 @@ def test_first_update_without_a_csv_logs_nothing(tracker):
 
 def test_update_changes_nothing_when_the_log_cannot_take_another_row(tracker):
     tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
-    files = [tracker.csv, tracker.docs, tracker.readme]
+    files = [tracker.csv, tracker.docs, tracker.feed, tracker.readme]
     before = [path.read_bytes() for path in files]
 
     tracker.on("2026-10-31")  # a wrong clock would put the new row before the last one
@@ -400,7 +401,7 @@ def test_update_changes_nothing_when_the_log_would_refuse_the_new_row(tracker):
     """Otherwise `update` would write a log that every later command, itself included, stops at."""
     act = binding("32026D0001", title="Commission Implementing Decision (EU) 2026/1 of 1 February 2026 on a register")
     tracker.answer.append({**act, "celex": "32026D0001(01)"})
-    files = [tracker.csv, tracker.log, tracker.docs, tracker.readme]
+    files = [tracker.csv, tracker.log, tracker.docs, tracker.feed, tracker.readme]
     before = [path.read_bytes() for path in files]
     with pytest.raises(SystemExit, match=r"Implementing Decision \(EU\) 2026/1.*CELEX"):
         level2.main(["update"])
@@ -414,6 +415,105 @@ def test_check_fails_when_the_changes_section_is_stale(tracker, capsys):
     assert level2.main(["check"]) == 1
     assert "level2.md" in capsys.readouterr().err
     assert level2.main(["render"]) == 0 and level2.main(["check"]) == 0
+
+
+# The Atom feed, docs/changes.atom.
+
+ATOM = f"{{{level2.ATOM}}}"
+
+
+def feed_entries(text):
+    """[{"id", "title", "updated", "summary", "link"}] of a feed, in its order."""
+    return [{**{tag: item.findtext(ATOM + tag) for tag in ("id", "title", "updated", "summary")},
+             "link": item.find(ATOM + "link").get("href")}
+            for item in ET.fromstring(text).findall(ATOM + "entry")]
+
+
+def test_committed_feed_has_an_entry_for_each_recent_change():
+    text = level2.FEED_PATH.read_text(encoding="utf-8")
+    feed = ET.fromstring(text)
+    assert feed.tag == ATOM + "feed"
+    assert feed.findtext(ATOM + "id") and feed.findtext(ATOM + "title") and feed.findtext(f"{ATOM}author/{ATOM}name")
+    links = {link.get("rel"): link.get("href") for link in feed.findall(ATOM + "link")}
+    assert links["self"].endswith("/main/" + level2.FEED_PATH.relative_to(level2.ROOT).as_posix())
+    checked = level2.checked_date(level2.DOCS_PATH.read_text(encoding="utf-8"))
+    assert feed.findtext(ATOM + "updated") == f"{checked}T00:00:00Z"
+
+    logged = [row for _, rows in level2.recent(level2.read_log()) for row in rows]
+    entries = feed_entries(text)
+    assert [(item["updated"], item["summary"]) for item in entries] == \
+        [(f"{row['checked']}T00:00:00Z", f"{row['celex']}: {row['detail']}") for row in logged]
+    assert len({item["id"] for item in entries}) == len(entries), "entry IDs must be unique"
+
+
+def test_feed_entry_spells_out_its_log_row():
+    rows = level2.parse([binding("32017R0568", basic_celex="32014L0065")])
+    log = [entry("2026-11-08", "32017R0568", "in_force", 'in force: true -> false, "a" < b & c', "MiFID II"),
+           entry("2026-11-08", "32024R1503", "removed", "no longer returned by CELLAR")]
+    first, second = feed_entries(level2.render_feed(rows, "2026-11-15", log))
+    assert first == {
+        "id": "tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes/"
+              "2026-11-08/mifid-ii/32017R0568/in_force",
+        "title": "MiFID II: Delegated Regulation (EU) 2017/568: in-force flag changed",
+        "updated": "2026-11-08T00:00:00Z",
+        "summary": '32017R0568: in force: true -> false, "a" < b & c',
+        "link": "https://eur-lex.europa.eu/eli/reg_del/2017/568/oj"}
+    assert second["link"].endswith("?uri=CELEX:32024R1503"), "an act the tracker no longer has is linked by CELEX"
+
+
+def test_every_kind_of_change_has_a_feed_title():
+    assert level2.FEED_KINDS.keys() == level2.KINDS.keys()
+
+
+def test_feed_lists_the_same_checks_as_the_page():
+    log = [entry(f"2026-{month:02d}-01", f"32025R{number:04d}")
+           for month in (8, 9, 10) for number in range(1, level2.RECENT // 2 + 2)]
+    dates = [item["updated"][:10] for item in feed_entries(level2.render_feed(ROWS, "2026-11-01", log))]
+    assert dates == ["2026-10-01"] * (level2.RECENT // 2 + 1) + ["2026-09-01"] * (level2.RECENT // 2 + 1)
+
+
+def test_feed_without_changes_is_dated_by_the_check():
+    text = level2.render_feed(ROWS, "2026-11-01", [])
+    assert feed_entries(text) == []
+    assert ET.fromstring(text).findtext(ATOM + "updated") == "2026-11-01T00:00:00Z"
+
+
+def test_feed_entries_stay_the_same_when_later_updates_add_more(tracker):
+    """Two updates on one day can log the same kind of change for one act; the IDs still differ and hold."""
+    seen = feed_entries(tracker.feed.read_text(encoding="utf-8"))
+    for day, adopted in (("2026-11-08", "2025-06-28"), ("2026-11-08", "2025-06-29"), ("2026-11-15", "2025-06-30")):
+        tracker.on(day)
+        tracker.answer[0]["adopted"] = adopted
+        assert level2.main(["update"]) == 0
+        entries = feed_entries(tracker.feed.read_text(encoding="utf-8"))
+        assert len(entries) == len(seen) + 1 and all(item in entries for item in seen)
+        assert len({item["id"] for item in entries}) == len(entries)
+        seen = entries
+    assert sum(item["id"].endswith("/2026-11-08/micar/32025R1264/changed/2") for item in seen) == 1
+    assert level2.main(["check"]) == 0
+
+
+def test_render_does_not_date_the_feed_by_the_clock(tracker):
+    before = tracker.feed.read_bytes()
+    tracker.on("2027-03-01")
+    assert level2.main(["render"]) == 0
+    assert tracker.feed.read_bytes() == before
+
+
+def test_check_fails_when_the_feed_is_stale_or_missing(tracker, capsys):
+    good = tracker.feed.read_text(encoding="utf-8")
+    tracker.feed.write_text(good.replace("metadata changed", "amended"), encoding="utf-8")
+    assert level2.main(["check"]) == 1
+    assert "Out of date: changes.atom." in capsys.readouterr().err
+    tracker.feed.unlink()
+    assert level2.main(["check"]) == 1
+    assert "Out of date: changes.atom." in capsys.readouterr().err
+    assert level2.main(["render"]) == 0 and level2.main(["check"]) == 0
+    assert tracker.feed.read_text(encoding="utf-8") == good
+
+
+def test_page_links_the_feed():
+    assert f"[Atom feed]({level2.FEED_URL})" in level2.render_docs(ROWS, "2026-11-01")
 
 
 # The weekly watch: `diff`, its issue body and its receipt.
@@ -481,7 +581,7 @@ def test_a_malformed_log_does_not_stop_the_weekly_watch(tracker, capsys):
 
 
 def test_diff_changes_no_tracked_file(tracker):
-    files = [tracker.csv, tracker.log, tracker.docs, tracker.readme]
+    files = [tracker.csv, tracker.log, tracker.docs, tracker.feed, tracker.readme]
     before = [path.read_bytes() for path in files]
     tracker.answer.append(binding("32026R0001", "2026-02-01", ENTRY_INTO_FORCE))
     assert level2.main(["diff", "--summary", str(tracker.folder / "summary.md")]) == 0

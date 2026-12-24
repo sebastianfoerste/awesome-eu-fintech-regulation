@@ -4,12 +4,12 @@ CELLAR, the EU Publications Office's metadata service, records which act each EU
 is based on, its dates and whether it is in force. This script asks CELLAR for the
 delegated and implementing acts based on the five Level 1 acts this list covers, keeps
 them in data/level2.csv, records what each update changed in data/level2-changes.csv, and
-renders docs/level2.md and the status line at the top of README.md from the two files. It
-reads metadata only and interprets nothing.
+renders docs/level2.md, the Atom feed docs/changes.atom and the status line at the top of
+README.md from the two files. It reads metadata only and interprets nothing.
 
-    python scripts/level2.py update   query CELLAR, rewrite the CSV, log the changes, re-render both pages
-    python scripts/level2.py render   re-render both pages after editing data/level2.csv
-    python scripts/level2.py check    exit 1 if a page no longer matches the CSV files (offline)
+    python scripts/level2.py update   query CELLAR, rewrite the CSV, log the changes, re-render pages and feed
+    python scripts/level2.py render   re-render both pages and the feed after editing data/level2.csv
+    python scripts/level2.py check    exit 1 if a page or the feed no longer matches the CSV files (offline)
     python scripts/level2.py diff     list what CELLAR now says differently from the CSV
 
 The change log only grows: `update` adds rows at its end and never rewrites one.
@@ -27,7 +27,8 @@ import io
 import itertools
 import re
 import sys
-from collections import namedtuple
+import xml.etree.ElementTree as ET
+from collections import Counter, namedtuple
 from pathlib import Path
 
 import cellar
@@ -36,7 +37,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "data" / "level2.csv"
 LOG_PATH = ROOT / "data" / "level2-changes.csv"
 DOCS_PATH = ROOT / "docs" / "level2.md"
+FEED_PATH = ROOT / "docs" / "changes.atom"
 README_PATH = ROOT / "README.md"
+
+REPO = "sebastianfoerste/awesome-eu-fintech-regulation"
+REPO_URL = f"https://github.com/{REPO}"
+FEED_URL = f"https://raw.githubusercontent.com/{REPO}/main/docs/changes.atom"
+FEED_ID = f"tag:github.com,2026:{REPO}/level2-changes"  # never change it: feed readers know entries by their IDs
+ATOM = "http://www.w3.org/2005/Atom"
 
 Regime = namedtuple("Regime", "name celex citation")
 REGIMES = (
@@ -88,8 +96,10 @@ SUBJECT_PREAMBLES = (
 Change = namedtuple("Change", "kind regime celex act url detail")
 KINDS = {"new": "New acts", "in_force": "In-force flag changed", "changed": "Other changes",
          "removed": "No longer returned by CELLAR"}
+FEED_KINDS = {"new": "new act", "in_force": "in-force flag changed", "changed": "metadata changed",
+              "removed": "no longer returned by CELLAR"}
 LOG_COLUMNS = ["checked", "kind", "regime", "celex", "act", "detail"]
-RECENT = 20  # the tracker page shows whole checks, newest first, until it lists this many changes
+RECENT = 20  # the tracker page and the feed show whole checks, newest first, until they list this many changes
 
 
 def query(regimes=REGIMES):
@@ -434,12 +444,19 @@ def recent(log):
     return checks
 
 
+def logged_changes(entries, rows):
+    """Log rows as Changes, each linked to the act as the tracker has it, or by CELEX number if it no longer does."""
+    tracked = {(row["regime"], row["celex"]): row for row in rows}
+    return [Change(entry["kind"], entry["regime"], entry["celex"], entry["act"],
+                   eurlex(tracked.get((entry["regime"], entry["celex"]), entry)), entry["detail"])
+            for entry in entries]
+
+
 def render_changes(log, rows):
     """The page's last section; nothing while the log is empty."""
     checks = recent(log)
     if not checks:
         return []
-    tracked = {(row["regime"], row["celex"]): row for row in rows}
     lines = [
         "",
         f"## Changes recorded since {cellar.long_date(checks[-1][0])}",
@@ -450,13 +467,50 @@ def render_changes(log, rows):
         "[`data/level2-changes.csv`](../data/level2-changes.csv).",
     ]
     for date, entries in checks:
-        changes = [Change(entry["kind"], entry["regime"], entry["celex"], entry["act"],
-                          eurlex(tracked.get((entry["regime"], entry["celex"]), entry)), entry["detail"])
-                   for entry in entries]
         lines += ["", f"### Check of {cellar.long_date(date)}"]
-        for heading, bullets in by_kind(changes):
+        for heading, bullets in by_kind(logged_changes(entries, rows)):
             lines += ["", f"{heading}:", "", *bullets]
     return lines
+
+
+def element(parent, tag, text=None, **attributes):
+    child = ET.SubElement(parent, f"{{{ATOM}}}{tag}", attributes)
+    child.text = text
+    return child
+
+
+def render_feed(rows, checked, log):
+    """docs/changes.atom: one entry per change the tracker page lists, newest check first.
+
+    Everything comes from the files, never from the clock: an entry is dated by its log row and the
+    feed by the tracker's check date. An entry's ID is made of its log row's date, regime, CELEX
+    number and kind. A second row with all four the same, from another update that day, gets /2:
+    the log only grows, so the numbering holds.
+    """
+    ET.register_namespace("", ATOM)
+    feed = ET.Element(f"{{{ATOM}}}feed")
+    element(feed, "id", FEED_ID)
+    element(feed, "title", "Awesome EU Fintech Regulation: Level 2 changes")
+    element(feed, "subtitle", "What each update of the Level 2 tracker found different in CELLAR's metadata. An entry "
+                              "can be a correction of CELLAR's record, so it does not by itself mean that the act was "
+                              "amended. Not legal advice.")
+    element(feed, "updated", f"{checked}T00:00:00Z")
+    element(feed, "link", rel="self", type="application/atom+xml", href=FEED_URL)
+    element(feed, "link", rel="alternate", type="text/html", href=f"{REPO_URL}/blob/main/docs/level2.md")
+    element(element(feed, "author"), "name", "Awesome EU Fintech Regulation")
+    seen = Counter()
+    for date, entries in recent(log):
+        for change in logged_changes(entries, rows):
+            entry_id = f"{FEED_ID}/{date}/{anchor(change.regime)}/{change.celex}/{change.kind}"
+            seen[entry_id] += 1
+            entry = element(feed, "entry")
+            element(entry, "id", entry_id if seen[entry_id] == 1 else f"{entry_id}/{seen[entry_id]}")
+            element(entry, "title", f"{change.regime}: {change.act}: {FEED_KINDS[change.kind]}")
+            element(entry, "updated", f"{date}T00:00:00Z")
+            element(entry, "link", rel="alternate", type="text/html", href=change.url)
+            element(entry, "summary", f"{change.celex}: {change.detail}", type="text")
+    ET.indent(feed)
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(feed, encoding="unicode") + "\n"
 
 
 def render_docs(rows, checked, log=()):
@@ -472,6 +526,8 @@ def render_docs(rows, checked, log=()):
         "page. Nothing here is legal advice: the Official Journal texts on EUR-Lex prevail.",
         "",
         f"Checked against CELLAR on {cellar.long_date(checked)}.",
+        "",
+        f"To follow the changes, subscribe to the [Atom feed]({FEED_URL}).",
         "",
         "| Level 1 act | In force | No longer in force |",
         "|---|--:|--:|",
@@ -559,10 +615,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Level 2 tracker built from CELLAR metadata.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("update", help="query CELLAR, rewrite data/level2.csv, add what changed to "
-                                       "data/level2-changes.csv and re-render both pages")
-    commands.add_parser("render", help="re-render docs/level2.md and the README status line from the CSV files")
-    commands.add_parser("check", help="exit 1 if docs/level2.md or the README status line is out of date, or the "
-                                      "change log is malformed")
+                                       "data/level2-changes.csv and re-render both pages and the feed")
+    commands.add_parser("render", help="re-render docs/level2.md, docs/changes.atom and the README status line from "
+                                       "the CSV files")
+    commands.add_parser("check", help="exit 1 if docs/level2.md, docs/changes.atom or the README status line is out "
+                                      "of date, or the change log is malformed")
     diff = commands.add_parser("diff", help="compare CELLAR with data/level2.csv")
     diff.add_argument("--report", type=Path, help="write the issue body here if they differ, else delete it")
     diff.add_argument("--summary", type=optional_path,
@@ -589,12 +646,14 @@ def main(argv=None):
             if problem := row_problem(entry, len(entry), log):
                 raise SystemExit(f"Nothing updated: cannot log {entry['regime']} {entry['act']}: {problem}")
         docs, readme = pages(rows, today, readme, log + added)
+        feed = render_feed(rows, today, log + added)
         for change in changes:
             print(f"{change.kind}: {change.regime} {change.act}: {change.detail}")
         CSV_PATH.parent.mkdir(exist_ok=True)
         append_log(added, LOG_PATH)  # before the CSV: a run that stops in between is repeated, not lost
         CSV_PATH.write_text(to_csv(rows, extra), encoding="utf-8")
         DOCS_PATH.write_text(docs, encoding="utf-8")
+        FEED_PATH.write_text(feed, encoding="utf-8")
         README_PATH.write_text(readme, encoding="utf-8")
         for regime in REGIMES:
             print(f"{regime.name}: {sum(row['regime'] == regime.name for row in rows)} acts")
@@ -604,13 +663,15 @@ def main(argv=None):
     rows, _ = read_csv(CSV_PATH)
     checked = (checked_date(DOCS_PATH.read_text(encoding="utf-8")) if DOCS_PATH.exists() else None) or today
     docs, expected = pages(rows, checked, readme, log)
+    feed = render_feed(rows, checked, log)
 
     if args.command == "render":
         DOCS_PATH.write_text(docs, encoding="utf-8")
+        FEED_PATH.write_text(feed, encoding="utf-8")
         README_PATH.write_text(expected, encoding="utf-8")
         return 0
 
-    stale = [path.name for path, text in ((DOCS_PATH, docs), (README_PATH, expected))
+    stale = [path.name for path, text in ((DOCS_PATH, docs), (FEED_PATH, feed), (README_PATH, expected))
              if not path.exists() or path.read_text(encoding="utf-8") != text]
     if stale:
         print(f"Out of date: {', '.join(stale)}. Run: python scripts/level2.py render", file=sys.stderr)

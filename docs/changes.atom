@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes</id>
+  <title>Awesome EU Fintech Regulation: Level 2 changes</title>
+  <subtitle>What each update of the Level 2 tracker found different in CELLAR's metadata. An entry can be a correction of CELLAR's record, so it does not by itself mean that the act was amended. Not legal advice.</subtitle>
+  <updated>2026-11-01T00:00:00Z</updated>
+  <link rel="self" type="application/atom+xml" href="https://raw.githubusercontent.com/sebastianfoerste/awesome-eu-fintech-regulation/main/docs/changes.atom" />
+  <link rel="alternate" type="text/html" href="https://github.com/sebastianfoerste/awesome-eu-fintech-regulation/blob/main/docs/level2.md" />
+  <author>
+    <name>Awesome EU Fintech Regulation</name>
+  </author>
+  <entry>
+    <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes/2026-11-01/psd2/32021R1722/changed</id>
+    <title>PSD2: Delegated Regulation (EU) 2021/1722: metadata changed</title>
+    <updated>2026-11-01T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://eur-lex.europa.eu/eli/reg_del/2021/1722/oj" />
+    <summary type="text">32021R1722: adopted: 2021-07-18 -&gt; 2021-06-18</summary>
+  </entry>
+  <entry>
+    <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes/2026-11-01/psd2/32023R1650/changed</id>
+    <title>PSD2: Delegated Regulation (EU) 2023/1650: metadata changed</title>
+    <updated>2026-11-01T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://eur-lex.europa.eu/eli/reg_del/2023/1650/oj" />
+    <summary type="text">32023R1650: adopted: 2023-08-15 -&gt; 2023-05-15</summary>
+  </entry>
+</feed>
