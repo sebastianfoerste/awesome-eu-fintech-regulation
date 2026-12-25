@@ -48,6 +48,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install pytest==9.2.0
       - run: python -m pytest -q
+      # data/export.json and docs/deadlines.md are generated. A committed copy that
+      # no longer matches README.md and the tracker files fails here.
+      - run: python scripts/export_json.py --check
+      - run: python scripts/deadlines.py --check
 
   # Runs even when a job it needs failed, was cancelled or was skipped, and
   # fails in each of those cases.

@@ -36,4 +36,4 @@ A tool qualifies if its repository is public, has an OSI-approved license and a 
 - If you maintain the linked project, say so in the PR description.
 - Entries can be removed when they go stale, get archived, or turn into a sales funnel.
 
-Run the offline checks before opening a pull request: `pip install pytest && python -m pytest -q`. Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+Run the offline checks before opening a pull request: `pip install pytest && python -m pytest -q`. If you changed `README.md`, run `python scripts/export_json.py` first: it rewrites `data/export.json`, the JSON copy of the list, and the checks fail while that file is stale. Don't edit that file or `docs/deadlines.md` by hand; both are generated ([docs/curation.md](docs/curation.md#json-export)). Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
