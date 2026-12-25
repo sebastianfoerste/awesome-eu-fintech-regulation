@@ -3,12 +3,19 @@
   <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes</id>
   <title>Awesome EU Fintech Regulation: Level 2 changes</title>
   <subtitle>What each update of the Level 2 tracker found different in CELLAR's metadata. An entry can be a correction of CELLAR's record, so it does not by itself mean that the act was amended. Not legal advice.</subtitle>
-  <updated>2026-11-01T00:00:00Z</updated>
+  <updated>2026-12-24T00:00:00Z</updated>
   <link rel="self" type="application/atom+xml" href="https://raw.githubusercontent.com/sebastianfoerste/awesome-eu-fintech-regulation/main/docs/changes.atom" />
   <link rel="alternate" type="text/html" href="https://github.com/sebastianfoerste/awesome-eu-fintech-regulation/blob/main/docs/level2.md" />
   <author>
     <name>Awesome EU Fintech Regulation</name>
   </author>
+  <entry>
+    <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes/2026-12-24/ai-act/32026R2487/new</id>
+    <title>AI Act: Implementing Regulation (EU) 2026/2487: new act</title>
+    <updated>2026-12-24T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://eur-lex.europa.eu/eli/reg_impl/2026/2487/oj" />
+    <summary type="text">32026R2487: adopted 2026-11-10, in force from 2026-12-01, in force: true</summary>
+  </entry>
   <entry>
     <id>tag:github.com,2026:sebastianfoerste/awesome-eu-fintech-regulation/level2-changes/2026-11-01/psd2/32021R1722/changed</id>
     <title>PSD2: Delegated Regulation (EU) 2021/1722: metadata changed</title>
