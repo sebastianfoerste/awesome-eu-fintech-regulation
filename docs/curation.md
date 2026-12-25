@@ -19,12 +19,12 @@ The list's maintainer also maintains four of the linked tools. They sit in their
 
 ## Level 2 tracker
 
-[`level2.md`](level2.md) lists every delegated and implementing act CELLAR, the EU Publications Office's metadata service, records as based on one of the five Level 1 acts. `scripts/level2.py` keeps it in [`data/level2.csv`](../data/level2.csv) (CELEX number, citation, official title, date of the act, entry into force, dates of application, in-force flag, end of validity, ELI), logs what each update changed in [`data/level2-changes.csv`](../data/level2-changes.csv), and renders the tracker page and the README status line from the two files:
+[`level2.md`](level2.md) lists every delegated and implementing act CELLAR, the EU Publications Office's metadata service, records as based on one of the five Level 1 acts. `scripts/level2.py` keeps it in [`data/level2.csv`](../data/level2.csv) (CELEX number, citation, official title, date of the act, entry into force, dates of application, in-force flag, end of validity, ELI), logs what each update changed in [`data/level2-changes.csv`](../data/level2-changes.csv), and renders the tracker page, the change feed [`changes.atom`](changes.atom) and the README status line from the two files:
 
 ```bash
-python scripts/level2.py update   # query CELLAR, rewrite the CSV, log the changes, re-render both pages
-python scripts/level2.py render   # re-render both pages after editing data/level2.csv by hand
-python scripts/level2.py check    # offline: exit 1 if a page no longer matches the CSV files
+python scripts/level2.py update   # query CELLAR, rewrite the CSV, log the changes, re-render both pages and the feed
+python scripts/level2.py render   # re-render both pages and the feed after editing data/level2.csv by hand
+python scripts/level2.py check    # offline: exit 1 if a page or the feed no longer matches the CSV files
 python scripts/level2.py diff     # list what CELLAR now says differently from the CSV
 ```
 
@@ -44,6 +44,8 @@ Columns added to the CSV by hand survive `update`. To annotate acts, add an `art
 The section at the foot of the tracker page lists the newest rows, worded like the weekly issue. A row records a difference in the metadata. Whether the act was amended or CELLAR corrected its own record has to be read from the source.
 
 The log was added after the tracker, whose first version was checked against CELLAR on 15 October 2026. Its two rows dated 1 November 2026 were derived from the git history of `data/level2.csv`, by comparing the file before and after the update of that day.
+
+The Atom feed `docs/changes.atom` carries the same rows as that section, one entry per row. Its dates come from the log and the tracker's check date, and an entry keeps its ID, so a feed reader shows each change once. To subscribe, use the [raw file's address](https://raw.githubusercontent.com/sebastianfoerste/awesome-eu-fintech-regulation/main/docs/changes.atom).
 
 Don't edit the log by hand. The scripts and the offline tests refuse a row that is malformed, repeated or out of date order. They do not compare the log with its git history, so a change to earlier rows that passes these checks has to be caught in review.
 
@@ -105,7 +107,7 @@ The page holds no date that is not in the CSV. The dates from which the Level 1 
 | Workflow lint ([zizmor](https://github.com/zizmorcore/zizmor) and [actionlint](https://github.com/rhysd/actionlint)) on `.github/`: zizmor looks for security problems in the workflows and the Dependabot settings, such as an action not pinned to a commit; actionlint checks the workflows' syntax, expressions and shell scripts. On pull requests a zizmor finding fails the check; the other runs send zizmor's findings to code scanning | `.github/workflows/workflow-lint.yml` | pull requests, pushes to `main`, weekly (Mondays 05:00 UTC) and manual | yes (downloads both tools) |
 | Generated files (`scripts/export_json.py --check` and `scripts/deadlines.py --check`): `data/export.json` and `docs/deadlines.md` still match `README.md` and the tracker files. The offline tests in the last row check the same, and that the export, the calendar and the digest draft repeat their sources, state no date the sources do not hold and take none from the clock | `.github/workflows/ci.yml` | pull requests and pushes to `main` | no |
 | [awesome-lint](https://github.com/sindresorhus/awesome-lint) on `README.md` | `.github/workflows/ci.yml` | pull requests and pushes to `main` | yes (installs awesome-lint) |
-| Offline tests (`tests/`): entry format, no duplicate links, contents anchors match headings, Contents first, alphabetical sections, Level 2 status wording and dates, no placeholders, disclosure count and a disclosure on every link to the curator's repositories outside their section; the CSV and the change log are well formed and the tracker page and README status line match them; the CELLAR parsing, diffing and logging logic and the weekly receipt on fixed answers; the link check does not accept 202 and skips EUR-Lex; the Level 2 watch rewrites only its own issue and writes its receipt; community files present | `.github/workflows/ci.yml` | pull requests and pushes to `main` | no |
+| Offline tests (`tests/`): entry format, no duplicate links, contents anchors match headings, Contents first, alphabetical sections, Level 2 status wording and dates, no placeholders, disclosure count and a disclosure on every link to the curator's repositories outside their section; the CSV and the change log are well formed and the tracker page, change feed and README status line match them; the CELLAR parsing, diffing and logging logic and the weekly receipt on fixed answers; the link check does not accept 202 and skips EUR-Lex; the Level 2 watch rewrites only its own issue and writes its receipt; community files present | `.github/workflows/ci.yml` | pull requests and pushes to `main` | no |
 
 The actions these workflows use are pinned to commits. Dependabot (`.github/dependabot.yml`) proposes a new release once it is seven days old, minor and patch releases in one grouped pull request and each major release in its own, and a test fails on a floating tag.
 
