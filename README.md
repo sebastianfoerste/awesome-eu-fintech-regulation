@@ -3,7 +3,7 @@
 > Primary sources for EU fintech regulation, with a dated Level 2 tracker: MiCAR, DORA, MiFID II, PSD2 and the AI Act in financial services.
 
 <!-- level2-status:start -->
-**Status at a glance**, checked against official EU metadata (CELLAR) on 1 November 2026: Level 2 acts in force under [MiCAR 37](docs/level2.md#micar), [DORA 12](docs/level2.md#dora), [MiFID II 50](docs/level2.md#mifid-ii), [PSD2 9](docs/level2.md#psd2) and [AI Act 2](docs/level2.md#ai-act). Pending: 1 measure submitted but not yet adopted, listed under Level 2 measures.
+**Status at a glance**, checked against official EU metadata (CELLAR) on 24 December 2026: Level 2 acts in force under [MiCAR 37](docs/level2.md#micar), [DORA 12](docs/level2.md#dora), [MiFID II 50](docs/level2.md#mifid-ii), [PSD2 9](docs/level2.md#psd2) and [AI Act 3](docs/level2.md#ai-act). Pending: 1 measure submitted but not yet adopted, listed under Level 2 measures.
 <!-- level2-status:end -->
 
 - **Primary sources only.** EUR-Lex texts, regulator pages and registers, not law-firm client alerts or vendor pages.
@@ -38,7 +38,7 @@ Official Journal texts on EUR-Lex. Later amendments appear in the consolidated v
 - [DORA — Regulation (EU) 2022/2554](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32022R2554) - Digital operational resilience: ICT risk, third-party registers, incident reporting.
 - [MiFID II — Directive 2014/65/EU](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32014L0065) - Markets in financial instruments; the boundary question for every token classification.
 - [PSD2 — Directive (EU) 2015/2366](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32015L2366) - Payment services; still the operative regime pending PSD3/PSR.
-- [AI Act — Regulation (EU) 2024/1689](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32024R1689) - Horizontal AI rules; Annex III point 5(b) and (c) catch credit scoring of natural persons and risk assessment and pricing in life and health insurance.
+- [AI Act — Regulation (EU) 2024/1689](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32024R1689) - Horizontal AI rules, as amended by [Regulation (EU) 2026/1744](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32026R1744) (Digital Omnibus on AI); Annex III point 5(b) and (c) catch credit scoring of natural persons and risk assessment and pricing in life and health insurance.
 
 ## Regulators and registers
 
