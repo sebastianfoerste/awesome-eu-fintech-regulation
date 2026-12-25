@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --config lychee.toml README.md CONTRIBUTING.md docs/curation.md docs/level2.md
+          args: --config lychee.toml README.md CONTRIBUTING.md docs/curation.md docs/deadlines.md docs/level2.md
           fail: true
 
   celex:

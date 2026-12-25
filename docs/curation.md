@@ -47,6 +47,52 @@ The log was added after the tracker, whose first version was checked against CEL
 
 Don't edit the log by hand. The scripts and the offline tests refuse a row that is malformed, repeated or out of date order. They do not compare the log with its git history, so a change to earlier rows that passes these checks has to be caught in review.
 
+### Digest draft
+
+`scripts/digest.py` turns the change log into the Markdown draft of a change digest: a summary table and, for each check, the logged changes in the wording of the tracker page, each with the subject of its act from the official title. The draft opens with a notice that it is not reviewed and not for publication, and ends with a checklist for the person who reviews it.
+
+```bash
+python scripts/digest.py                                     # every check in the log
+python scripts/digest.py --month 2026-12                     # the checks of one month; or --since and --until with dates
+python scripts/digest.py --month 2026-12 --output draft.md   # write the draft to a file instead of printing it
+```
+
+The script reads the committed files only and takes no date from the clock. No workflow runs it and it publishes nothing; what becomes of a draft is for the person who reviews it to decide.
+
+## JSON export
+
+[`data/export.json`](../data/export.json) holds the list and the tracker in one file, for programs that would otherwise have to parse the README. `scripts/export_json.py` copies it from `README.md`, `data/level2.csv`, `data/level2-changes.csv`, the check date on [`level2.md`](level2.md) and the repository address and licence in `CITATION.cff`. It adds no date of its own, so the same files always give the same export.
+
+```bash
+python scripts/export_json.py           # rewrite data/export.json
+python scripts/export_json.py --check   # offline: exit 1 if data/export.json no longer matches those files
+```
+
+Run it after every change to `README.md` and after `python scripts/level2.py update` or `render`. A test and a CI step fail while the committed file is stale.
+
+| Key | Content |
+|---|---|
+| `schema_version`, `repository`, `license`, `generated_by`, `generated_from`, `notice` | the version of this layout, the repository address and licence from `CITATION.cff`, the script and the files the export is copied from, and the tracker page's sentence that nothing here is legal advice |
+| `list` | the README's `title` and `description` (its tagline) and its `sections`: each with `title`, `anchor`, `note` (the text under the heading, such as the disclosure line), `entries` and `subsections`. The introduction above the Contents and sections without entries are left out |
+| each entry | `name`, `url` and `description` as written in the README, Markdown included; `links`, the links inside the description; `celex`, the CELEX number a EUR-Lex address names; `status`, the dates of a Level 2 status line (`adopted`, `entry_into_force` and `applies_from`, or `submitted`), `null` for an entry without one |
+| `level2.checked` | the date the tracker page gives for the last check against CELLAR |
+| `level2.regimes` | the five Level 1 acts: name, CELEX number, citation, EUR-Lex address and the two counts of the tracker page |
+| `level2.acts` | one object per row of `data/level2.csv` with the row's columns, `applies_from` and `applies_in_part_from` as lists and `in_force` as `true` or `false`; plus `subject` as the tracker page shows it, `url` (the act on EUR-Lex) and `annotations` (the hand-written `article` and `what_it_fixes`, where filled in) |
+| `level2.changes` | every row of the change log, with the EUR-Lex address of its act |
+
+Dates are in the form `2026-12-24`; `null` or an empty list means that the source gives none. The export repeats what the README and CELLAR's metadata say and adds nothing, so the [caveats](#caveats) below apply to it as well.
+
+## Dates of application
+
+[`deadlines.md`](deadlines.md) is a calendar of the dates of application the tracker records: one row for each date CELLAR gives for an act in force, with a link to the act's Official Journal text on EUR-Lex and the row and column of `data/level2.csv` that record the date. The page is split at the tracker's check date into the dates after it and the dates on or before it. `scripts/deadlines.py` generates it from `data/level2.csv`:
+
+```bash
+python scripts/deadlines.py           # rewrite docs/deadlines.md; run it after level2.py update or render
+python scripts/deadlines.py --check   # offline: exit 1 if the page no longer matches data/level2.csv
+```
+
+The page holds no date that is not in the CSV. The dates from which the Level 1 acts themselves apply are not recorded in this repository, so they are not on it.
+
 ## Automated checks
 
 [![Level 2 watch](https://github.com/sebastianfoerste/awesome-eu-fintech-regulation/actions/workflows/level2-watch.yml/badge.svg)](https://github.com/sebastianfoerste/awesome-eu-fintech-regulation/actions/workflows/level2-watch.yml)
@@ -57,6 +103,7 @@ Don't edit the log by hand. The scripts and the offline tests refuse a row that 
 | CELEX check (`scripts/verify_celex.py`): every EUR-Lex entry in the README exists in CELLAR, cites the act it links, is in force, and its "Adopted …, in force …" dates match CELLAR | `.github/workflows/link-check.yml` | weekly and manual | yes |
 | Level 2 watch (`scripts/level2.py diff`): opens or updates its own issue labelled `level2-update`, leaving alone the reports people file under that label through the issue form, when CELLAR records a new act under the five Level 1 acts, an in-force flag changes, or other dates or titles change. Every run that gets an answer from CELLAR leaves a receipt | `.github/workflows/level2-watch.yml` | weekly (Mondays 07:00 UTC) and manual | yes |
 | Workflow lint ([zizmor](https://github.com/zizmorcore/zizmor) and [actionlint](https://github.com/rhysd/actionlint)) on `.github/`: zizmor looks for security problems in the workflows and the Dependabot settings, such as an action not pinned to a commit; actionlint checks the workflows' syntax, expressions and shell scripts. On pull requests a zizmor finding fails the check; the other runs send zizmor's findings to code scanning | `.github/workflows/workflow-lint.yml` | pull requests, pushes to `main`, weekly (Mondays 05:00 UTC) and manual | yes (downloads both tools) |
+| Generated files (`scripts/export_json.py --check` and `scripts/deadlines.py --check`): `data/export.json` and `docs/deadlines.md` still match `README.md` and the tracker files. The offline tests in the last row check the same, and that the export, the calendar and the digest draft repeat their sources, state no date the sources do not hold and take none from the clock | `.github/workflows/ci.yml` | pull requests and pushes to `main` | no |
 | [awesome-lint](https://github.com/sindresorhus/awesome-lint) on `README.md` | `.github/workflows/ci.yml` | pull requests and pushes to `main` | yes (installs awesome-lint) |
 | Offline tests (`tests/`): entry format, no duplicate links, contents anchors match headings, Contents first, alphabetical sections, Level 2 status wording and dates, no placeholders, disclosure count and a disclosure on every link to the curator's repositories outside their section; the CSV and the change log are well formed and the tracker page and README status line match them; the CELLAR parsing, diffing and logging logic and the weekly receipt on fixed answers; the link check does not accept 202 and skips EUR-Lex; the Level 2 watch rewrites only its own issue and writes its receipt; community files present | `.github/workflows/ci.yml` | pull requests and pushes to `main` | no |
 
@@ -93,7 +140,7 @@ Submitted 13 June 2024; the Commission proposed amendments on 28 August 2025; no
 [EBA asset-referenced and e-money token page]
 ```
 
-The whole tracker is in `data/level2.csv`, for example `grep '^DORA,' data/level2.csv`, and its changes are in `data/level2-changes.csv`, for example `grep ',PSD2,' data/level2-changes.csv`.
+The whole tracker is in `data/level2.csv`, for example `grep '^DORA,' data/level2.csv`, and its changes are in `data/level2-changes.csv`, for example `grep ',PSD2,' data/level2-changes.csv`. For a program, [`data/export.json`](../data/export.json) has the list and the tracker as JSON, for example `python -c "import json; print(json.load(open('data/export.json', encoding='utf-8'))['level2']['checked'])"`; see [JSON export](#json-export).
 
 ## Level 1 currency
 

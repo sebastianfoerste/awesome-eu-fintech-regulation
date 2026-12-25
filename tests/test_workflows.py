@@ -66,6 +66,20 @@ def test_curation_page_shows_the_level2_watch_badge():
     assert f"[![Level 2 watch]({url}/badge.svg)]({url})" in _read("docs/curation.md")
 
 
+def test_link_check_covers_every_page_under_docs():
+    """docs/curation.md says the link check runs on docs/; the workflow names each page."""
+    args = re.search(r"^\s+args: (.+)$", _read(".github/workflows/link-check.yml"), re.M)[1].split()
+    pages = sorted(f"docs/{path.name}" for path in (ROOT / "docs").glob("*.md"))
+    assert pages and not [page for page in pages if page not in args], f"link check should cover {pages}"
+
+
+def test_ci_fails_on_a_stale_generated_file():
+    """The JSON export and the calendar are committed, so CI has to notice when they are out of date."""
+    tests_job = _read(".github/workflows/ci.yml").split("\n  tests:\n")[1].split("\n  ci-ok:\n")[0]
+    for command in ("python scripts/export_json.py --check", "python scripts/deadlines.py --check"):
+        assert re.search(rf"^      - run: {re.escape(command)}$", tests_job, re.M), f"the tests job should run: {command}"
+
+
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 USES = re.compile(r"^\s+(?:- )?uses: ")
 # owner/repo[/path]@<full commit SHA> # v<version>: a tag can be moved, a commit cannot.

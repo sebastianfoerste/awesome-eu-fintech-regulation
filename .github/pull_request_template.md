@@ -15,4 +15,5 @@ See [CONTRIBUTING.md](https://github.com/sebastianfoerste/awesome-eu-fintech-reg
 - [ ] The link works and does not redirect to a marketing page or paywall.
 - [ ] Level 2 entries only: the status line uses the fixed wording in CONTRIBUTING.md and is dated.
 - [ ] Disclosure: if I maintain or work on the linked project, I have said so above.
+- [ ] `python scripts/export_json.py` run after editing `README.md`; it rewrites `data/export.json`.
 - [ ] `python -m pytest -q` passes.
