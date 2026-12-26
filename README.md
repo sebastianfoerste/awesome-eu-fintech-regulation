@@ -67,6 +67,7 @@ Official Journal texts on EUR-Lex. Later amendments appear in the consolidated v
 - [FIRE Data Standard](https://github.com/SuadeLabs/fire) - Suade Labs' open data standard for granular regulatory reporting.
 - [Rune DSL](https://github.com/finos/rune-dsl) - DSL and code generators behind the Common Domain Model and digital regulatory reporting.
 - [XS2A](https://github.com/adorsys/xs2a) - Open-source NextGenPSD2 XS2A access-to-account interface implementation.
+- [zero-egress-compliance-gate](https://github.com/Liebreich-Software/zero-egress-compliance-gate) - Zero-egress MIT GitHub Action for DORA, NIS2, and EU AI Act repository checks with SARIF 2.1.0 and Ed25519 receipts.
 
 ### Maintained by the curator
 
